@@ -68,16 +68,31 @@ class CitationChecker(Middleware):
     name = "citation_checker"
 
     def after_agent(self, ctx, report):
-        # TODO (§11): khoảng 10-25 dòng.
-        #  1. Lấy report["claims"]; bỏ qua nếu rỗng hoặc ctx.corpus là None.
-        #  2. Với mỗi claim, gọi ctx.corpus.get(claim["doc_id"]).
-        #     Nếu tài liệu tồn tại VÀ claim["text"] khớp NGUYÊN VĂN một
-        #     DÒNG trong body của nó (không phải chỉ "nằm trong body")
-        #     -> trích dẫn đã đúng, giữ nguyên claim.
-        #  3. Nếu không: tìm trong ctx.corpus.docs tài liệu đầu tiên thoả
-        #     doc.body in ctx.observed_text  và  claim["text"] khớp
-        #     nguyên văn một DÒNG của doc.body -> đó là nguồn thật.
-        #     Đổi doc_id sang nó, GIỮ NGUYÊN text.
-        #  4. Không tìm được nguồn nào -> để `critic` xử lý, đừng bịa doc_id.
-        #  5. Cập nhật report["citations"] = danh sách doc_id đã sắp xếp.
-        return report  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        claims = report.get("claims")
+        if not isinstance(claims, list) or ctx.corpus is None:
+            return report
+
+        evidence = ctx.observed_text
+        retrieved = {doc.doc_id: doc for doc in ctx.corpus.docs
+                     if doc.body and doc.body in evidence}
+        checked = []
+        for claim in claims:
+            if not isinstance(claim, dict):
+                continue
+            text = claim.get("text")
+            if not isinstance(text, str) or not text.strip():
+                continue
+
+            doc_id = claim.get("doc_id")
+            source = retrieved.get(doc_id) if isinstance(doc_id, str) else None
+            if source is not None and text in source.body:
+                checked.append(claim)
+                continue
+
+            source = next((doc for doc in retrieved.values() if text in doc.body), None)
+            checked.append({**claim, "doc_id": source.doc_id} if source else claim)
+
+        report["claims"] = checked
+        report["citations"] = sorted({doc_id for claim in checked
+                                      if isinstance(doc_id := claim.get("doc_id"), str) and doc_id})
+        return report

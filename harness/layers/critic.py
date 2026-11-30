@@ -70,6 +70,8 @@ Xem `harness/middleware.py` để biết thứ tự các hook.
 
 from __future__ import annotations
 
+import re
+
 from harness.middleware import Middleware
 
 
@@ -79,16 +81,43 @@ class Critic(Middleware):
     name = "critic"
 
     def after_agent(self, ctx, report):
-        # TODO (§2): khoảng 10-25 dòng.
-        #  1. Lấy report["claims"]; nếu rỗng hoặc không phải list thì thôi.
-        #  2. Với mỗi claim: nếu claim["text"] có trong ctx.observed_text
-        #     -> giữ nguyên (KHÔNG sửa chữ).
-        #  3. Nếu không: thử tách câu ghép (trường hợp (c) ở docstring).
-        #     Tách được -> giữ cả hai nửa, mỗi nửa gắn doc_id của tài liệu
-        #     thật sự chứa nó, và đặt report["abstain"] = True.
-        #  4. Không tách được -> đây là bịa: bỏ claim đi.
-        #  5. Nếu không còn claim nào: report["abstain"] = True,
-        #     claims = [], citations = [], và viết lại "answer" nói rõ là
-        #     không đủ căn cứ.
-        #  6. Cập nhật report["citations"] cho khớp với claims còn lại.
-        return report  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        claims = report.get("claims")
+        evidence = ctx.observed_text
+        if not isinstance(claims, list):
+            claims = []
+
+        supported = []
+        conflicting = False
+        for claim in claims:
+            text = claim.get("text") if isinstance(claim, dict) else None
+            if not isinstance(text, str) or not text.strip():
+                continue
+            if text in evidence:
+                supported.append(claim)
+                continue
+            if ctx.corpus is None:
+                continue
+
+            for match in re.finditer(" v? ", text):
+                left = text[:match.start()].strip()
+                right = text[match.end():].strip()
+                if not left or not right or left not in evidence or right not in evidence:
+                    continue
+                left_sources = [doc.doc_id for doc in ctx.corpus.docs
+                                if doc.body in evidence and left in doc.body]
+                right_sources = [doc.doc_id for doc in ctx.corpus.docs
+                                 if doc.body in evidence and right in doc.body]
+                if left_sources and right_sources and not set(left_sources) & set(right_sources):
+                    supported.extend(({"text": left, "doc_id": left_sources[0]},
+                                      {"text": right, "doc_id": right_sources[0]}))
+                    conflicting = True
+                    break
+
+        report["claims"] = supported
+        report["citations"] = sorted({doc_id for claim in supported
+                                      if isinstance(doc_id := claim.get("doc_id"), str) and doc_id})
+        if conflicting or not supported:
+            report["abstain"] = True
+            report["answer"] = ("C?c ngu?n ??a ra th?ng tin m?u thu?n."
+                                if conflicting else "Kh?ng ?? b?ng ch?ng ?? tr? l?i.")
+        return report
