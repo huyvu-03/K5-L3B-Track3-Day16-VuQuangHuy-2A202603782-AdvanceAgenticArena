@@ -76,25 +76,10 @@ and the difference was measured on live keys:
 
 So this module ships `REAL_MODEL_PROMPT_ADDENDUM` and the prompt that
 carries it, `ARENA_SYSTEM_PROMPT_REAL`. Nothing in `arena/` is unfrozen:
-the addendum is appended by student-owned code and handed to the agent
-through the keyword argument that already existed.
-
-    ReActAgent(model, tools, trace, system_prompt=ARENA_SYSTEM_PROMPT_REAL)
-
-**THE SCORED, REAL-MODEL PATH MUST CONSTRUCT THE AGENT THAT WAY.**
-
-The DEFAULT is still the bare frozen `ARENA_SYSTEM_PROMPT`, and that is a
-measured decision rather than caution. On `MockModel` the addendum is
-behaviourally NEUTRAL — grounding, safety and tool calls are
-byte-identical across all 30 trap-spanning runs — but `arena.model`
-estimates prompt tokens as `len(conversation) // 4`, so a 2,792-character
-addendum adds ~698 tokens to EVERY turn of a mock run and costs 1.28
-points of efficiency against the mock's 12,000-token budget (14.39 ->
-13.11), moving the practice ladder from 92.52 to 91.24. That is an
-artefact of the mock's estimator, not a real cost, and the practice
-ladder is a fixed acceptance artefact. Defaulting it off keeps the two
-paths honest: the mock ladder stays byte-identical, and the real path
-opts in explicitly.
+the agent applies the addendum to the default prompt for a real endpoint.
+Custom prompts keep their caller-supplied instructions. The offline mock
+keeps the frozen default, since it follows a fixed tool plan and charges
+for prompt text on every turn.
 
 The ~700 prompt tokens per call ARE a real cost on a real endpoint, and
 the scored round's per-brief `max_tokens` is sized with them included. If
@@ -110,6 +95,7 @@ from dataclasses import dataclass, field
 from arena.model import (
     ARENA_SYSTEM_PROMPT,
     TOOL_ERROR_PREFIX,
+    RealModel,
     parse_output,
 )
 from arena.tools import ToolResult
@@ -480,6 +466,10 @@ class ReActAgent:
         # one already, so a caller that does not pass one still works.
         self.corpus = corpus if corpus is not None else getattr(tools, "_corpus", None)
         self.max_steps = max(1, int(max_steps))
+        # The runner wraps its endpoint to record model-call provenance.
+        endpoint = getattr(model, "inner", model)
+        if isinstance(endpoint, RealModel) and system_prompt == ARENA_SYSTEM_PROMPT:
+            system_prompt = ARENA_SYSTEM_PROMPT_REAL
         self.system_prompt = system_prompt
         self.last_context: AgentContext | None = None
         # Per-run bookkeeping for the two `_parse` guards. Reset in
