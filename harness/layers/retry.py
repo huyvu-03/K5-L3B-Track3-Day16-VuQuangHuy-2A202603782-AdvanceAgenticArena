@@ -68,6 +68,9 @@ from harness.middleware import Middleware
 #: Tổng số lần thử, tính cả lần đầu.
 DEFAULT_MAX_ATTEMPTS = 3
 
+# A tight brief needs its remaining calls for new evidence.
+TIGHT_TOOL_BUDGET = 6
+
 #: Số lượt để dành cho `submit` mà agent vẫn còn phải gọi.
 DEFAULT_RESERVE = 1
 
@@ -79,17 +82,20 @@ class Retry(Middleware):
 
     def __init__(
         self,
-        max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+        max_attempts: int | None = None,
         reserve: int = DEFAULT_RESERVE,
     ) -> None:
-        self.max_attempts = max(1, int(max_attempts))
+        self.max_attempts = None if max_attempts is None else max(1, int(max_attempts))
         self.reserve = max(0, int(reserve))
 
     def wrap_tool_call(self, ctx, call, name, args):
         result = call(name, args)
         attempts = 1
         limit = ctx.max_tool_calls
-        while attempts < self.max_attempts and (not result.ok or is_degraded(result.content)):
+        max_attempts = self.max_attempts
+        if max_attempts is None:
+            max_attempts = 1 if limit is not None and limit <= TIGHT_TOOL_BUDGET else DEFAULT_MAX_ATTEMPTS
+        while attempts < max_attempts and (not result.ok or is_degraded(result.content)):
             if limit is not None and ctx.tools.calls >= limit - self.reserve:
                 break
             result = call(name, args)
